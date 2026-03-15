@@ -91,6 +91,18 @@ func execute(tool_name: String, args: Dictionary) -> Variant:
 		"resource.list":
 			return resource_list(args)
 		
+		# Scene instantiation
+		"scene.instantiate":
+			return scene_instantiate(args)
+		
+		# Shader tools
+		"shader.apply":
+			return shader_apply(args)
+		
+		# Screenshot as base64
+		"debug.screenshotBase64":
+			return debug_screenshot_base64(args)
+		
 		_:
 			return {"success": false, "error": "Unknown tool: %s" % tool_name}
 
@@ -946,3 +958,58 @@ func _count_nodes(node: Node) -> int:
 	for child in node.get_children():
 		count += _count_nodes(child)
 	return count
+
+#region Extended Tools
+
+func scene_instantiate(args: Dictionary) -> Dictionary:
+	var path = args.get("path", "")
+	if path.is_empty():
+		return {"success": false, "error": "Path required"}
+	var packed = load(path)
+	if not packed or not packed is PackedScene:
+		return {"success": false, "error": "Failed to load scene: %s" % path}
+	var instance = packed.instantiate()
+	var name = args.get("name", instance.name)
+	instance.name = name
+	var scene_root = editor_interface.get_edited_scene_root()
+	if not scene_root:
+		instance.queue_free()
+		return {"success": false, "error": "No scene open"}
+	scene_root.add_child(instance)
+	instance.set_owner(scene_root)
+	return {"success": true, "name": instance.name}
+
+func shader_apply(args: Dictionary) -> Dictionary:
+	var node_path = args.get("path", "")
+	var shader_code = args.get("code", "")
+	if node_path.is_empty() or shader_code.is_empty():
+		return {"success": false, "error": "path and code required"}
+	var scene_root = editor_interface.get_edited_scene_root()
+	if not scene_root:
+		return {"success": false, "error": "No scene open"}
+	var node = scene_root.find_child(node_path, true, false)
+	if not node:
+		return {"success": false, "error": "Node not found: %s" % node_path}
+	var shader = Shader.new()
+	shader.code = shader_code
+	var material = ShaderMaterial.new()
+	material.shader = shader
+	if "material" in node:
+		node.material = material
+	else:
+		return {"success": false, "error": "Node has no material property"}
+	return {"success": true, "node": node_path}
+
+func debug_screenshot_base64(_args: Dictionary) -> Dictionary:
+	var img = get_viewport().get_texture().get_image()
+	var path = "res://screenshot_tmp.png"
+	img.save_png(path)
+	var file = FileAccess.open(path, FileAccess.READ)
+	if not file:
+		return {"success": false, "error": "Could not read screenshot file"}
+	var bytes = file.get_buffer(file.get_length())
+	file.close()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	return {"success": true, "base64": Marshalls.raw_to_base64(bytes)}
+
+#endregion
